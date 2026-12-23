@@ -1127,6 +1127,7 @@ set (4handy local patch):
 ```yaml
 cron:
   declared_failure_delivery: verbatim   # notice (default) | verbatim
+  declared_repeat_alert_minutes: 60     # repeat-alert cooldown for [CRON_FAILURE] incidents (0 = every run)
 ```
 
 The run is recorded as failed in both modes, and incident dedup (`failure_repeat_alert_hours`, `hermes cron
