@@ -110,7 +110,7 @@ def test_generic_over_replaces_toolsets(home, monkeypatch):
 
 
 def test_mcp_merge_still_applies(home, monkeypatch):
-    monkeypatch.setattr("hermes_cli.tools_config.enabled_mcp_server_names", lambda cfg: {"erp"})
+    monkeypatch.setattr("tools.toolsets.enabled_mcp_server_names", lambda cfg: {"erp"})
     cfg = _cfg(home, MIGRATED)
     enabled = _enabled(["browser"], cfg)
     assert "camofox" in enabled and any("erp" in t for t in enabled), enabled

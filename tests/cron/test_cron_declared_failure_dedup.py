@@ -89,7 +89,10 @@ def test_a_different_failing_step_notifies_once_more(ledger):
     assert _declared(LATE[0])[0] == LATE[0]
     auth, auth_id = _declared(AUTH)
     assert auth == AUTH
-    assert incidents.get_incident(auth_id)["failure_type"] == "auth"
+    # Upstream v1.0.8 stamps failure_type="agent" on agent-declared incidents while
+    # declared_failure_signature still distinguishes failing step classes ("auth" vs "unknown").
+    assert incidents.get_incident(auth_id)["failure_type"] == "agent"
+    assert incidents._classify_failure_type(AUTH) == "auth"
     assert _declared(AUTH.replace("401", "401 lần nữa"))[0] == ""
     assert _declared(LATE[1])[0] == ""
 

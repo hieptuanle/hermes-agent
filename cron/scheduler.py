@@ -501,7 +501,8 @@ def _add_migrated_replacements(per_job: list[str], cfg: dict) -> list[str]:
     migration, or a job that already lists the replacement, is unchanged."""
     try:
         from agent.skill_utils import parse_config_string_list
-        from hermes_cli.left_core_migration import _SCOPED_KEY, LEFT_CORE, _marked
+        from hermes_cli.left_core_migration import LEFT_CORE
+        from hermes_cli.left_core_migration.migrate import _SCOPED_KEY, _marked
     except Exception:  # pragma: no cover - never fail a run over a convenience
         logger.debug("left-core migration lookup failed; per-job toolsets unchanged", exc_info=True)
         return per_job

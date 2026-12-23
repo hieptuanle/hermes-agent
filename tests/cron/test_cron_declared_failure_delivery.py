@@ -45,7 +45,7 @@ def pipeline(monkeypatch):
             s, "mark_job_run",
             lambda jid, ok, err=None, delivery_error=None, **kw: rec["marks"].append((jid, ok, err)))
 
-        def upsert(job, error, *, output_file=None, agent_declared=False):
+        def upsert(job, error, *, output_file=None, agent_declared=False, failure_type=None):
             rec["incidents"].append((job["id"], error))
             rec.setdefault("declared", []).append(agent_declared)
             return acked, "inc-1"
