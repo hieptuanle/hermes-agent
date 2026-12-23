@@ -17,6 +17,7 @@ builds its audit reason from these). Pinned here:
 import contextvars
 import re
 import threading
+import types
 
 import pytest
 
@@ -52,7 +53,7 @@ def popen_calls(monkeypatch):
     def _fake_popen(cmd, stdin_data=None, **kw):
         with lock:
             calls.append((list(cmd), kw))
-        return object()
+        return types.SimpleNamespace()
 
     monkeypatch.setattr(docker_env, "_popen_bash", _fake_popen)
     return calls

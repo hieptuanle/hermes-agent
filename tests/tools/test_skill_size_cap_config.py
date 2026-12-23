@@ -16,7 +16,6 @@ from tools.skill_manager_tool import MAX_SKILL_CONTENT_CHARS, _skill_md_char_cap
 def home(tmp_path, monkeypatch):
     skills_dir = tmp_path / "skills"
     skills_dir.mkdir()
-    monkeypatch.setattr("tools.skill_manager_tool.SKILLS_DIR", skills_dir)
     monkeypatch.setattr("tools.skills_tool.SKILLS_DIR", skills_dir)
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     return tmp_path
