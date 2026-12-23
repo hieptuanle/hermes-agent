@@ -29,8 +29,10 @@ def _script(path, body, shebang="#!/usr/bin/env python3"):
     return path
 
 
-def _oversized(path):
+def _oversized(path, *, executable: bool = False):
     path.write_bytes(b"x" * (_MAX_REFERENCED_SCRIPT_BYTES + 1))
+    if executable:
+        os.chmod(path, 0o755)
     return path
 
 
@@ -71,7 +73,7 @@ def test_python_script_handing_off_to_a_restart_script_is_still_blocked(tmp_path
 
 
 def test_shell_script_executing_an_oversized_file_still_fails_closed(tmp_path):
-    big = _oversized(tmp_path / "big.sh")
+    big = _oversized(tmp_path / "big.sh", executable=True)
     script = _script(tmp_path / "run.sh", f"{big}\n", shebang="#!/usr/bin/env bash")
     unsafe, refusal = scan_gateway_lifecycle(str(script))
     assert unsafe is True and refusal
@@ -97,7 +99,7 @@ def test_bundled_node_cli_importing_an_oversized_chunk_is_allowed(tmp_path):
 def test_a_mention_never_stands_in_for_a_later_shell_execution(tmp_path):
     # Mentioned first by an interpreter script, then run for real: the run is still checked. And a
     # shell launcher ignores the shebang, so a python-shebang file run by bash is shell text.
-    _oversized(tmp_path / "big.sh")
+    _oversized(tmp_path / "big.sh", executable=True)
     _script(tmp_path / "report.py", 'open("./big.sh").read()\n')
     _script(tmp_path / "wrapper", "./big.sh\n")
     for command in ("./report.py; bash ./big.sh", "./report.py && ./big.sh", "bash ./wrapper", ". ./wrapper"):
@@ -128,7 +130,7 @@ def test_shell_code_reached_from_interpreter_code_keeps_run_checks(tmp_path):
     _script(tmp_path / "run.py", f'import os\nos.system("{tmp_path}/helper.sh")\n')
     assert scan_gateway_lifecycle("./run.py", cwd=str(tmp_path), gateway_pid=pid)[0] is True
 
-    _oversized(tmp_path / "oversize")
+    _oversized(tmp_path / "oversize", executable=True)
     _script(tmp_path / "notes.py", 'open("./generated.sh")\n')
     for body in (f"kill {pid}", "./oversize"):
         command = f"cat > generated.sh <<'EOF'\n{body}\nEOF\n./notes.py; bash ./generated.sh"
@@ -149,6 +151,7 @@ def test_data_files_interpreter_code_reads_are_not_run_as_shell(tmp_path):
     _script(tmp_path / "report.py", 'open("./files.txt").read()\n')
     assert scan_gateway_lifecycle("./report.py", cwd=str(tmp_path)) == (False, None)
 
+    os.chmod(tmp_path / "large.jsonl", 0o755)
     _script(tmp_path / "helper", "./large.jsonl\n", shebang=None)
     _script(tmp_path / "run.py", 'import os\nos.system("./helper")\n')
     unsafe, refusal = scan_gateway_lifecycle("./run.py", cwd=str(tmp_path))
@@ -156,7 +159,7 @@ def test_data_files_interpreter_code_reads_are_not_run_as_shell(tmp_path):
 
 
 def test_unknown_or_env_wrapped_shell_shebangs_stay_shell(tmp_path):
-    big = _oversized(tmp_path / "big.sh")
+    big = _oversized(tmp_path / "big.sh", executable=True)
     for shebang in (
         "#!/usr/bin/env -u NODE bash", "#!/opt/tool/runner", "#!/usr/bin/env -S",
         # option clusters and options we cannot read exactly keep main's shell reading
@@ -169,7 +172,7 @@ def test_unknown_or_env_wrapped_shell_shebangs_stay_shell(tmp_path):
 
 def test_script_without_a_shebang_is_still_read_as_shell(tmp_path):
     # execve() hands a shebang-less script to /bin/sh (ENOEXEC), so it stays shell.
-    big = _oversized(tmp_path / "big.sh")
+    big = _oversized(tmp_path / "big.sh", executable=True)
     script = _script(tmp_path / "run", f"{big}\n", shebang=None)
     unsafe, refusal = scan_gateway_lifecycle(str(script))
     assert unsafe is True and refusal

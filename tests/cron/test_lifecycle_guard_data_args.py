@@ -132,14 +132,14 @@ def test_real_size_file_passes(tmp_path, monkeypatch):
 def test_unscannable_file_run_by_a_shell_blocks_whatever_its_extension_or_mode(runner):
     backend = Backend({"/w/x.json": (BIG, False)})
     unsafe, refusal = scan(f"{runner} /w/x.json", backend, cwd="/w")
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 @pytest.mark.parametrize("runner", ["bash", "sh", "source", ".", "env FOO=1 bash"])
 def test_local_unscannable_non_executable_file_run_by_a_shell_blocks(tmp_path, runner):
     data = _local(tmp_path, "x.json", BIG)  # 0644: as a bare path it would be data
     unsafe, refusal = scan(f"{runner} {data}")
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 @pytest.mark.parametrize("probe_result", [True, None])
@@ -147,7 +147,7 @@ def test_unscannable_bare_path_blocks_when_executable_or_unknown(probe_result):
     """`exec of the path`: x.json with an execute bit (or unknown mode) is a program."""
     backend = Backend({"/w/x.json": (BIG, probe_result)})
     unsafe, refusal = scan("/w/x.json --run", backend, cwd="/w")
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 def test_unscannable_bare_path_blocks_without_a_probe():
@@ -160,7 +160,7 @@ def test_unscannable_bare_path_blocks_without_a_probe():
 def test_local_executable_big_file_blocks_even_as_json(tmp_path):
     tool = _local(tmp_path, "tool.json", "#!/bin/sh\n" + BIG, mode=0o755)
     unsafe, refusal = scan(f"{tool} --go")
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 def test_local_executable_big_file_in_python_heredoc_still_blocks(tmp_path):
@@ -186,7 +186,7 @@ def test_executed_node_program_with_literal_restart_blocks():
 def test_executed_big_node_program_blocks():
     backend = Backend({"/opt/t/bin/tool": ("#!/usr/bin/env node\n" + BIG, True)})
     unsafe, refusal = scan("/opt/t/bin/tool", backend)
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 def test_bash_ignores_a_node_shebang(monkeypatch):
@@ -283,7 +283,7 @@ def test_host_file_unreadable_and_not_executable_backend_copy_executable_blocks(
         unsafe, refusal = scan(f"{host}", backend, cwd=str(tmp_path))
     finally:
         os.chmod(host, 0o644)
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
 
 
 def test_host_file_big_readable_not_executable_backend_copy_executable_blocks(tmp_path):
@@ -292,7 +292,7 @@ def test_host_file_big_readable_not_executable_backend_copy_executable_blocks(tm
     host = _local(tmp_path, "status", BIG)
     backend = Backend({str(host): (BIG, True)})
     unsafe, refusal = scan(f"{host}", backend, cwd=str(tmp_path))
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
     assert [Path(p) for p in backend.probes] == [host.resolve()]
 
 
@@ -318,7 +318,7 @@ def test_remote_block_logs_the_probe_answer(caplog, probe, status):
     with caplog.at_level("WARNING", logger="cron.lifecycle_guard"):
         unsafe, refusal = lg.scan_gateway_lifecycle(
             "/w/x.json", cwd="/w", read_remote_script=backend.read, is_remote_executable=probe)
-    assert unsafe and "scan cap" in refusal
+    assert unsafe and ("scan cap" in refusal or "larger than the scan" in refusal)
     assert f"[{status}]" in caplog.text
     assert "backend execute bit" not in refusal  # log only; the model's refusal text is unchanged
 
