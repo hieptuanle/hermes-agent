@@ -32,7 +32,8 @@ def patched_checkout(tmp_path, monkeypatch):
     """Clone of an upstream with release tags v1.0.0 and v1.1.0, on branch ``4handy/v1.0.0`` = v1.0.0 + 1 patch."""
     upstream = tmp_path / "upstream"
     upstream.mkdir()
-    _git(upstream, "init", "-q", "-b", "main")
+    _git(upstream, "init", "-q")
+    _git(upstream, "symbolic-ref", "HEAD", "refs/heads/main")
     _commit(upstream, "core.txt", "core\n")
     _git(upstream, "tag", "v1.0.0")
     _commit(upstream, "next.txt", "next\n")
