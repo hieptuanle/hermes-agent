@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 import pytest
 
-import tools.credential_files as cf
-from tools.credential_files import get_skills_directory_mount
-from tools.environments import docker as docker_env
+import terminal_backends.credential_files as cf
+from terminal_backends.credential_files import get_skills_directory_mount
+from terminal_backends import docker as docker_env
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +71,7 @@ def test_docker_mount_args_include_local_skills_with_two_symlinked_roots(tmp_pat
     """The production failure: the docker ``-v`` list had no ``/root/.hermes/skills`` entry."""
     home, _local, _shared = _home_with_two_symlinked_roots(tmp_path)
     with patch.dict(os.environ, {"HERMES_HOME": str(home)}):
-        args = docker_env._readonly_skill_mount_args()
+        args = docker_env._readonly_skill_mount_args(include_caches=False)
     specs = [a for a in args if a != "-v"]
     assert any(s.endswith(":/root/.hermes/skills:ro") for s in specs), specs
     assert any(s.endswith(":/root/.hermes/external_skills/0:ro") for s in specs), specs
