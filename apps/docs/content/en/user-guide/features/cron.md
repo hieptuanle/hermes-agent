@@ -1120,6 +1120,18 @@ call that execution middleware answered without running the tool, since that may
 A call whose arguments were not valid JSON is not a refusal either. The failed run's line in
 `cron/usage_audit.jsonl` still records the tokens the model used.
 
+By default the failure is delivered as the generic failure notice (plus a review nudge after repeated failures).
+To deliver the agent's own explanation — the lines after the marker, as-is, in whatever language it wrote them —
+set (4handy local patch):
+
+```yaml
+cron:
+  declared_failure_delivery: verbatim   # notice (default) | verbatim
+```
+
+The run is recorded as failed in both modes, and incident dedup (`failure_repeat_alert_hours`, `hermes cron
+incidents ack`) still applies.
+
 ## Script timeout
 
 Pre-run scripts (attached via the `script` parameter) have a default timeout of 3600 seconds (1 hour). This bounds the **script only** — skill-based / LLM-driven jobs run on a separate inactivity budget and are not capped by this value. If your scripts need a different limit, you can change it:
