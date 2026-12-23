@@ -558,6 +558,44 @@ def _read_script_for_guard(env: Any, guard_cwd: str, script_path: str, max_bytes
     return None
 
 
+def _is_executable_for_guard(env: Any, guard_cwd: str, script_path: str) -> Optional[bool]:
+    """Execute bit of *script_path* in the BACKEND that runs the command (``test -x`` there). Never the
+    host's mode: on docker/ssh the host may hold a different file at the same path (review P14 F1).
+    ``None`` when unknown (the guard then keeps failing closed)."""
+    if env is None:
+        return None
+    try:
+        result = env.execute(f"test -x {shlex.quote(script_path)}")
+        code = result.get("returncode", -1)
+    except Exception as exc:
+        logger.warning("lifecycle guard: backend probe for %s raised %s", script_path, type(exc).__name__)
+        return None
+    if code in (0, 1):
+        return code == 0
+    # Not a yes/no answer (interrupted, container gone, timeout): say so, the guard then fails closed.
+    logger.warning("lifecycle guard: backend probe for %s gave returncode %r: %.120s",
+                script_path, code, str(result.get("output", "")).strip())
+    return None
+
+
+def _lifecycle_scan_kwargs(scan, env: Any, guard_cwd: str, env_type: Optional[str] = None) -> dict:
+    """Optional ``scan_gateway_lifecycle`` arguments the loaded guard module accepts: a gateway that
+    imported an older ``cron.lifecycle_guard`` before an in-place update must not get a TypeError.
+    The backend probe is passed only for a backend that is not the host (``env_type != "local"``); with no
+    probe the guard decides from the host's own file mode, which is the right file only for ``local``.
+    A scan whose signature cannot be read still gets the probe (review P14 nit 1): for a remote backend
+    the host stat must never decide, and a guard that rejects the keyword fails closed."""
+    if env is None or env_type == "local":
+        return {}
+    probe = {"is_remote_executable": lambda p: _is_executable_for_guard(env, guard_cwd, p)}
+    try:
+        import inspect
+        params = inspect.signature(scan).parameters
+    except Exception:
+        return probe
+    return probe if "is_remote_executable" in params else {}
+
+
 def gateway_lifecycle_block(
     *,
     command: str,
@@ -624,6 +662,7 @@ def gateway_lifecycle_block(
         # proved this process IS the supervised gateway (#149944).
         gateway_pid=os.getpid() if env_type == "local" else None,
         read_remote_script=lambda p: _read_script_for_guard(env, guard_cwd, p, _MAX_REFERENCED_SCRIPT_BYTES),
+        **_lifecycle_scan_kwargs(scan_gateway_lifecycle, env, guard_cwd, env_type),
     )
     if unsafe and refusal:
         # Not a lifecycle command: a script the command EXECUTES could not be scanned (budget,

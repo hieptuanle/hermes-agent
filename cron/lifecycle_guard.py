@@ -308,6 +308,8 @@ _PIPE_TO_INTERPRETER = re.compile(
 _WORKER_TIMEOUT_S = 5.0
 
 _ReadRemoteScriptFn = Callable[[str], Optional[str]]
+# 4handy #14: backend probe for a path's execute bit (``test -x``): True/False, or None when unknown.
+_IsRemoteExecutableFn = Callable[[str], Optional[bool]]
 
 # Wrappers that hand execution to their argument tail: the real command sits further right, so a
 # first-token-only guard would let `sudo bash ~/restart.sh` / `sudo launchctl submit ...` walk past.
@@ -605,8 +607,12 @@ def _budget_exhausted(budget: _LifecycleScanBudget, what: str, depth: int) -> bo
     return True
 
 
-def _refuse_unreadable(budget: _LifecycleScanBudget, path: Path, reason: str) -> bool:
-    logger.warning("lifecycle guard cannot scan referenced script %s: %s; failing closed", path, reason)
+def _refuse_unreadable(budget: _LifecycleScanBudget, path: Path, reason: str, detail: str = "") -> bool:
+    """*detail* goes to the log only (why the data skip did not apply), never to the refusal."""
+    logger.warning(
+        "lifecycle guard cannot scan referenced script %s: %s%s; failing closed",
+        path, reason, f" [{detail}]" if detail else "",
+    )
     budget.refusal = reason
     return True
 
@@ -1492,9 +1498,58 @@ def _read_script_for_scanning(script_path: str) -> tuple[str, Optional[str]]:
     return script_text or "", None
 
 
+def _is_non_shell_program_text(text: Optional[str]) -> bool:
+    """True when *text* starts with a shebang naming a non-shell interpreter (4handy #14 compat)."""
+    return bool(text) and not _interpreter_is_shell(text)
+
+
+def _local_data_file(path: Path) -> bool:
+    """A regular file with no execute bit: the kernel will not exec it, so as a bare path in command
+    position it is data. ``stat`` only (never ``open``: a live SQLite file must not be opened)."""
+    try:
+        metadata = os.stat(path)
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(metadata.st_mode) and not metadata.st_mode & 0o111
+
+
+def _remote_exec_status(
+    path: Path, budget: _LifecycleScanBudget, is_remote_executable: Optional[_IsRemoteExecutableFn],
+) -> str:
+    """What the backend said about *path*'s execute bit: ``not executable`` (data), ``executable``,
+    ``unknown`` (probe answered None), ``no backend probe``, ``remote-read budget spent`` or ``probe
+    raised <Error>``. Only ``not executable`` is data; the others fail closed and are named in the
+    refusal log so a block explains itself (P14-REMOTE, long_d2_bot 2026-11-21)."""
+    if is_remote_executable is None:
+        return "no backend probe"
+    if not budget.charge_remote_read():
+        return "remote-read budget spent"
+    try:
+        answer = is_remote_executable(str(path))
+    except Exception as exc:
+        return f"probe raised {type(exc).__name__}"
+    if answer is False:
+        return "not executable"
+    return "executable" if answer is True else "unknown"
+
+
+def _remote_data_file(
+    path: Path, budget: _LifecycleScanBudget, is_remote_executable: Optional[_IsRemoteExecutableFn],
+) -> bool:
+    """Backend twin of ``_local_data_file``: True only when the backend says the file is NOT
+    executable. Unknown (no callback, budget spent, probe failed) is never data. When a probe is
+    given it is the only authority, also for a path the host has too (the host file may differ)."""
+    return _remote_exec_status(path, budget, is_remote_executable) == "not executable"
+
+
+def _skip_unscannable_data(path: Path, why: str) -> None:
+    logger.info("lifecycle guard: %s is unscannable (%s) but not executable; treated as data", path, why)
+
+
 def _read_walk_candidate(
     script_path: Path, candidate_executed: bool, budget: _LifecycleScanBudget,
     read_remote_script: Optional[_ReadRemoteScriptFn], depth: int,
+    *, by_shell: bool = False, is_remote_executable: Optional[_IsRemoteExecutableFn] = None,
 ) -> tuple[Optional[str], Optional[bool]]:
     """``(text, stop)`` for one walk candidate. *stop* None: use *text* (None = nothing to scan);
     True/False: the walk's verdict on a refusal or exhausted budget (False ends the mention walk)."""
@@ -1508,8 +1563,24 @@ def _read_walk_candidate(
     script_text, unsafe, reason = _read_referenced_script_checked(
         script_path, max_bytes=budget.bytes_remaining, budget=budget)
     if unsafe:
+        # 4handy #14: with a backend probe the command runs in that backend, whose file at this path
+        # may differ from the host's (review P14 F1): only the backend's mode counts. No probe = local.
+        status = ""
+        if candidate_executed and not by_shell:
+            if is_remote_executable is not None:
+                status = _remote_exec_status(script_path, budget, is_remote_executable)
+                if status == "not executable":
+                    _skip_unscannable_data(script_path, "backend")
+                    return None, None
+                status = f"backend execute bit: {status}"
+            elif _local_data_file(script_path):
+                _skip_unscannable_data(script_path, "local")
+                return None, None
+        elif candidate_executed:
+            status = "not probed: program reference"
         if _unsafe_read_refuses(budget, failed_before, candidate_executed):
-            return None, _refuse_unreadable(budget, script_path, reason or f"`{script_path}` could not be read")
+            return None, _refuse_unreadable(
+                budget, script_path, reason or f"`{script_path}` could not be read", status)
         return None, None
     if script_text is None and read_remote_script is not None:
         # Local path missing; the remote backend's output crosses the same trust boundary as a
@@ -1522,11 +1593,21 @@ def _read_walk_candidate(
             read_remote_script(str(script_path)), max_bytes=budget.bytes_remaining
         )
         if unsafe:
+            status = ""
+            if candidate_executed and not by_shell:
+                status = _remote_exec_status(script_path, budget, is_remote_executable)
+                if status == "not executable":
+                    _skip_unscannable_data(script_path, "backend")
+                    return None, None
+                status = f"backend execute bit: {status}"
+            elif candidate_executed:
+                status = "not probed: program reference"
             if candidate_executed:
                 return None, _refuse_unreadable(
                     budget, script_path,
                     f"`{script_path}` read from the backend exceeds the scan cap "
                     f"({_MAX_REFERENCED_SCRIPT_BYTES} bytes) or the remaining walk budget",
+                    status,
                 )
             return None, None
     return script_text, None
@@ -1562,6 +1643,7 @@ def _contains_unsafe_gateway_action(
     read_remote_script: Optional[_ReadRemoteScriptFn] = None, executed: bool = True,
     written: Optional[dict[Path, list[str]]] = None, charge: bool = True,
     gateway_pid: Optional[int] = None, soft_refs: bool = False, rescan: bool = False,
+    is_remote_executable: Optional[_IsRemoteExecutableFn] = None,
 ) -> bool:
     """``executed=False`` means *command* is the content of a file that is only MENTIONED in inert
     (masked) text: it is still scanned for a literal lifecycle command, but "could not scan" (budget,
@@ -1589,6 +1671,7 @@ def _contains_unsafe_gateway_action(
             text, cwd=cwd, depth=depth + 1, visited=visited, budget=budget,
             read_remote_script=read_remote_script, executed=executed, written=written,
             charge=charge, gateway_pid=gateway_pid, soft_refs=soft_refs, rescan=rescan,
+            is_remote_executable=is_remote_executable,
         )
 
     if _direct_lifecycle_scan(command) or (
@@ -1647,7 +1730,8 @@ def _contains_unsafe_gateway_action(
         rescan = script_text is not None
         if not rescan:
             script_text, stop = _read_walk_candidate(
-                script_path, candidate_executed, budget, read_remote_script, depth)
+                script_path, candidate_executed, budget, read_remote_script, depth,
+                by_shell=by_shell, is_remote_executable=is_remote_executable)
             if stop is not None:
                 if stop:
                     return True
@@ -1678,6 +1762,7 @@ def scan_gateway_lifecycle(
     command: str, *, cwd: Optional[str] = None,
     read_remote_script: Optional[_ReadRemoteScriptFn] = None,
     gateway_pid: Optional[int] = None,
+    is_remote_executable: Optional[_IsRemoteExecutableFn] = None,
 ) -> tuple[bool, Optional[str]]:
     """``(unsafe, refusal)``: *refusal* names a non-lifecycle reason the walk failed closed (budget,
     size, device, live SQLite, cloud, read time limit) so callers can tell the model; ``None`` when the verdict is a
@@ -1698,6 +1783,7 @@ def scan_gateway_lifecycle(
         unsafe = _contains_unsafe_gateway_action(
             command, cwd=cwd, depth=0, visited={}, budget=budget,
             read_remote_script=read_remote_script, gateway_pid=gateway_pid,
+            is_remote_executable=is_remote_executable,
         )
         return unsafe, budget.refusal if unsafe else None
     except Exception:
