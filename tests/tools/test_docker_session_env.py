@@ -23,7 +23,7 @@ import pytest
 from gateway import session_context
 from gateway.session_context import bound_session_env_map, clear_session_vars, set_session_vars
 from terminal_backends import docker as docker_env
-from tools.environments.base_session_env import _SNAPSHOT_EXCLUDED_ENV_REGEX
+from terminal_backends.environment_session_env import _SNAPSHOT_EXCLUDED_ENV_REGEX
 
 
 def _make_env():
