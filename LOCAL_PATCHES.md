@@ -231,6 +231,22 @@ This file's presence also arms the updater guard.
   `install` behind a wrapper like `env`/`timeout` (N3).
 - Tests: `tests/cron/test_lifecycle_guard_chmod.py`.
 
+## 21. Configurable cron memory skip (`cron.skip_memory`)
+
+- `cron/scheduler.py::_resolve_cron_skip_memory(job, cfg)` + `hermes_cli/config_defaults.py` (`cron.skip_memory`,
+  default `False`). When `cron.skip_memory: true` (or per-job `skip_memory: true`), `_construct_cron_agent` passes
+  `skip_memory=True` so scheduled runs do not inject conversational `MEMORY.md` / `USER.md` or external memory
+  providers (jobs that explicitly request the `memory` toolset still load `MemoryStore` via `_memory_toolset_requested`).
+- Tests: `tests/cron/test_cron_skip_memory.py`.
+
+## 22. Tool search bridge savings gate (`tools.tool_search.skip_if_no_savings`)
+
+- `tools/deferral.py::ToolSearchConfig.skip_if_no_savings` + `assemble_tool_defs()` + `hermes_cli/config_defaults.py`
+  (`tools.tool_search.skip_if_no_savings`, default `False`). When `True` and no remote connectors are in scope,
+  `assemble_tool_defs()` compares `deferrable_tokens` against `estimate_tokens_from_schemas(bridge)` and keeps tools
+  eager (no bridge injection) whenever deferring would not save tokens (common on narrow cron toolsets).
+- Tests: `tests/tools/test_tool_search_min_savings.py`.
+
 ## Dropped at v1.0.8 (upstream has equivalent tested behaviour)
 
 | v0.23.1 local patch | Upstream replacement in v1.0.8 |

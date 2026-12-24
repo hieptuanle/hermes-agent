@@ -358,6 +358,8 @@ class ToolSearchConfig:
     listing_max_tokens: int = 4000  # budget = min(this, threshold_pct% of context)
     # None = curated default; an explicit list replaces it wholesale ([] = defer no core tools).
     defer_tools: Optional[frozenset] = None
+    # When True and no connectors are in scope, skip the bridge if deferred_tokens <= bridge_tokens.
+    skip_if_no_savings: bool = False
 
     @property
     def effective_defer_tools(self) -> frozenset:
@@ -388,7 +390,8 @@ class ToolSearchConfig:
             listing=_tri_state(raw.get("listing", "auto")),
             listing_max_tokens=_clamped_int(raw.get("listing_max_tokens"), 4000, 200, 60000),
             defer_tools=(frozenset(str(n).strip() for n in defer_raw if str(n).strip())
-                         if isinstance(defer_raw, (list, tuple, set)) else None))
+                         if isinstance(defer_raw, (list, tuple, set)) else None),
+            skip_if_no_savings=bool(raw.get("skip_if_no_savings", False)))
 
 
 _TRI_STATE_ALIASES = {"true": "on", "1": "on", "yes": "on", "false": "off", "0": "off", "no": "off"}
@@ -667,6 +670,15 @@ def assemble_tool_defs(tool_defs: list[dict[str, Any]], *, context_length: Optio
             deferrable, max_tokens=listing_budget)
     bridge = bridge_tool_schemas(len(deferrable), listing=listing, listing_form=listing_form,
                                  connections_granted=connections_granted)
+    if config.skip_if_no_savings and not connections_granted:
+        bridge_tokens = estimate_tokens_from_schemas(bridge)
+        if deferrable_tokens <= bridge_tokens:
+            logger.debug(
+                "tool_search skipped (no savings): %d deferred (~%d tokens) <= bridge (~%d tokens)",
+                len(deferrable), deferrable_tokens, bridge_tokens)
+            return AssemblyResult(
+                tool_defs=incoming, activated=False, deferred_count=len(deferrable),
+                deferred_tokens=deferrable_tokens, threshold_tokens=bridge_tokens, tier=0)
     tier = 1 if listing_form in ("full", "names", "mixed") else 2
     logger.info(
         "tool_search activated (tier %d): %d core/visible tools kept, %d deferred "

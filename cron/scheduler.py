@@ -2421,6 +2421,16 @@ def _resolve_cron_agent_setup(job: dict, job_id: str, job_name: str, jc) -> _Cro
     return setup
 
 
+def _resolve_cron_skip_memory(job: dict, cfg: dict) -> bool:
+    """Per-job ``skip_memory`` overrides ``cron.skip_memory`` (default False)."""
+    if job.get("skip_memory") is not None:
+        return bool(job["skip_memory"])
+    cron_cfg = cfg.get("cron") if isinstance(cfg, dict) else None
+    if isinstance(cron_cfg, dict) and cron_cfg.get("skip_memory") is not None:
+        return bool(cron_cfg["skip_memory"])
+    return False
+
+
 def _construct_cron_agent(AIAgent, job: dict, _cfg: dict, setup: _CronAgentSetup, *, workdir, session_id, session_db, persistence=None):
     runtime = setup.runtime
     pr = _cfg.get("provider_routing") or {}
@@ -2450,7 +2460,7 @@ def _construct_cron_agent(AIAgent, job: dict, _cfg: dict, setup: _CronAgentSetup
         # Project context files only with a configured workdir; SOUL.md always.
         skip_context_files=not bool(workdir),
         load_soul_identity=True,
-        skip_memory=False,
+        skip_memory=_resolve_cron_skip_memory(job, _cfg),
         skip_background_review=True,  # Cron has no human-in-the-loop need for skill/memory review forks (~30K tok/event)
         platform="cron",
         session_id=session_id,

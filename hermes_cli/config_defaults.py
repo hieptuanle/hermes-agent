@@ -1781,6 +1781,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         # Wrap delivered cron responses with a task-name header and "The agent cannot see this
         # message" footer. False = clean output.
+        # Skip loading chat MEMORY.md / USER.md and external memory providers during cron runs
+        # (unless a job explicitly requests the ``memory`` toolset). False keeps upstream behavior.
+        "skip_memory": False,
         "wrap_response": True,
         "delivery": {  # Delivery behaviour for cron output sent through a live gateway adapter.
             # Mark cron deliveries FINAL so the platform pushes them (Telegram's "important" mode
@@ -1959,6 +1962,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
             # budget-gated mode; keep it the default so explicit "on"/"off" pins are unaffected).
             # "off" = pass-through, no bridge.
             "enabled": "auto",
+            # Skip activating the 3 bridge tools when deferred schemas cost <= bridge schemas
+            # (and no remote connectors are in scope). False keeps upstream behavior.
+            "skip_if_no_savings": False,
             # Listing budget as % of the model's context length; effective budget = min(this % of
             # context, listing_max_tokens). Range 0..100.
             "threshold_pct": 5,
